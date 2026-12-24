@@ -80,6 +80,13 @@
         <source file="mv_vary.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/dd9f419aace9dc62a0890ec4ef789e3b3c89fce1/reascripts/mv_vary.lua</source>
         <source file="mv_place.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/dd9f419aace9dc62a0890ec4ef789e3b3c89fce1/reascripts/mv_place.lua</source>
       </version>
+      <version name="1.6" author="kallums" time="2026-12-24T15:00:00Z">
+        <changelog><![CDATA[Finds the key better, with Kalibre's finder: a progression that ends away from home is read in its own key.]]></changelog>
+        <source main="main" file="Midi Variator.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/Midi%20Variator.lua</source>
+        <source file="mv_theory.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/mv_theory.lua</source>
+        <source file="mv_vary.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/mv_vary.lua</source>
+        <source file="mv_place.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/mv_place.lua</source>
+      </version>
     </reapack>
 
   </category>
