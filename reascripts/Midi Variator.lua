@@ -18,7 +18,7 @@
  *                 Needs ReaImGui, from the ReaTeam Extensions repository.
  * Author:         Kallum Shah
  * Links:          https://github.com/KallumS/Midi-Variator
- * Version:        1.5
+ * Version:        1.6
  * Provides:
  *   mv_theory.lua
  *   mv_vary.lua
