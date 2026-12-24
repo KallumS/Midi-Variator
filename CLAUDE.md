@@ -14,7 +14,7 @@ Suggester does.
 | | |
 | --- | --- |
 | `reascripts/Midi Variator.lua` | The window and the wiring. ReaImGui lives only here. |
-| `reascripts/mv_theory.lua` | Keys, key finding and **ScaleView Pro's chord reader**: the whole of Midi Suggester's `ms_theory.lua` at `6ed412b`, **copied unchanged**. |
+| `reascripts/mv_theory.lua` | Keys, key finding and **ScaleView Pro's chord reader**: the whole of Midi Suggester's `ms_theory.lua` at `eff34ba`, **copied unchanged**. |
 | `reascripts/mv_vary.lua` | The engine: reading the original, the moves, feel, keeping the original inside an item. |
 | `reascripts/mv_place.lua` | Everything that touches REAPER. |
 | `tools/demo.lua` | What the engine does to the test tunes, printed. |
@@ -94,7 +94,7 @@ Every musical judgement is a named constant at the top of the file.
 Midi Suggester's `detectKey` only breaks ties (D minor's notes fit F major's
 set and C major's). `an.pcs` adds every pitch class the original plays.
 Melody steps use `pcs`; chord colours use `scale`. The piano fixture (A
-minor ending on E major) is why: `detectKey` calls it E minor, whose F# is
+minor ending on E major) is why: `detectKey` called it E minor, whose F# is
 nowhere in it. **Do not "fix" this by retuning `mv_theory`** - it is a copy.
 
 ### Picking a scale, pivoting, own notes ([0006](docs/decisions/0006-pick-a-scale-and-pivot.md))

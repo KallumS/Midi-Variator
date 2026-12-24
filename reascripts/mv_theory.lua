@@ -3,10 +3,10 @@
      Pure Lua. Nothing in this file touches REAPER or ImGui.
 
      Everything below the line is copied UNCHANGED from Midi Suggester's
-     reascripts/ms_theory.lua at commit 4577b87, comments and all:
+     reascripts/ms_theory.lua at commit eff34ba, comments and all:
 
        - Keys: ScaleView for REAPER's roots and seven-note scales.
-       - Finding the key, with weights tuned on fifteen tunes there.
+       - Finding the key and the chords: Kalibre's finder (0016).
        - Naming a chord: ScaleView Pro's chord reader - the definitive one;
          ScaleView (not Pro) is a simplified version. Midi Suggester carries
          it unchanged, and its CORE_RANK-to-analyse block is
@@ -158,29 +158,6 @@ local PROFILE = {
 local MAJOR_ROOT = { "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }
 local MINOR_ROOT = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B" }
 
---[[  The profiles alone are not enough for a short tune. Ode to Joy's first
-      phrase is five notes, C to G, and correlates best with E minor - which
-      has no F natural in it, and the phrase has two. So two more things are
-      asked, both of them things a musician asks:
-
-        - Is every note in the key? Time spent outside the scale counts
-          against it. (The raised seventh does not, in minor: the harmonic
-          minor's leading tone is part of a minor key.)
-        - Does the tune sit on the key's tonic chord? Time spent on its 1, 3
-          and 5 counts for it.
-
-      Measured over fifteen tunes and progressions (see the session log),
-      every setting of these weights misses one. This one misses Ode to Joy,
-      whose first phrase ends on D - a half cadence, which from the melody
-      alone is as good as D minor. The setting that gets Ode right misses
-      Happy Birthday instead, which ends on its tonic, and a tune ending on
-      its tonic is far the commoner case. The key is always the user's to
-      change. ]]
-M.KEY_OUTSIDE     = 1.0    -- per share of time on notes outside the scale
-M.KEY_TRIAD       = 0.6    -- per share of time on the tonic triad
-M.KEY_END_BONUS   = 0.2    -- the last note (or last bass) is the tonic
-M.KEY_START_BONUS = 0.05   -- and so is the first
-
 local function correlate(xs, ys)
   local n, mx, my = #xs, 0, 0
   for i = 1, n do mx, my = mx + xs[i], my + ys[i] end
@@ -194,44 +171,310 @@ local function correlate(xs, ys)
   return sxy / math.sqrt(sxx * syy)
 end
 
---[[  notes: { {pitch, start, len}, ... }. firstPc / lastPc are the pitch
-      classes that open and close the music - the reader decides what those
-      are (a melody's first and last notes, a progression's first and last
-      bass). Returns the ranked candidates, best first, each
-      { root = index into ROOTS, scale = MAJOR or MINOR, score = number }. ]]
-function M.detectKey(notes, firstPc, lastPc)
-  local hist, total = {}, 0
-  for pc = 1, 12 do hist[pc] = 0 end
-  for _, n in ipairs(notes) do
-    local pc = n.pitch % 12 + 1
-    -- A very short note still counts for something: a run of sixteenths is
-    -- as much a statement of the key as one long note.
-    local w = math.max(n.len, 0.25)
-    hist[pc], total = hist[pc] + w, total + w
-  end
-  if total <= 0 then total = 1 end
-  local function at(pc) return hist[pc % 12 + 1] end
+------------------------------------------------------------------------------
+-- Finding the chords and the key
+--
+-- Kalibre's finder (its Source/Core/ChordFinder.cpp and Harmony.cpp, decision
+-- 0232), in Lua. Change it there first, with the songs it is scored on, and
+-- then here. Midi Variator carries this copy unchanged.
+--
+-- The music is cut into stretches all at once, a chord to each, in the way
+-- that explains best what is heard: a chord's own notes are likely, others a
+-- little, its root likely in the bass; a change of chord costs something,
+-- least on the bar. So a passing note does not make a chord, and a broken
+-- chord is one chord.
+------------------------------------------------------------------------------
 
-  local ranked = {}
+local WEIGHT, STRAY, LOW_WEIGHT = 5.0, 0.06, 0.25
+local CHANGE, CHANGE_HALF, CHANGE_BEAT = 0.5, 1.0, 3.2
+local RARE, OUT_OF_KEY, LONGEST = 3.2, 0.7, 16
+
+-- Each kind of chord: its notes, and how unusual it is.
+local KINDS = {
+  { {0,4,7}, 0 }, { {0,3,7}, 0 }, { {0,4,7,10}, .5 }, { {0,3,7,10}, .5 }, { {0,4,7,11}, .5 },
+  { {0,3,6}, 1.2 }, { {0,3,6,10}, 1.0 }, { {0,3,6,9}, 1.2 }, { {0,4,8}, 1.6 },
+  { {0,5,7}, 1.4 }, { {0,2,7}, 1.6 }, { {0,4,7,9}, 1.3 }, { {0,3,7,9}, 1.5 },
+  { {0,2,4,7}, 1.4 }, { {0,2,4,7,10}, 1.7 }, { {0,2,3,7,10}, 1.6 }, { {0,2,4,7,11}, 1.6 }, { {0,5,7,10}, 1.7 },
+  { {0,7}, 2.2 },
+}
+for _, k in ipairs(KINDS) do
+  local has, n, l, nt, lt = {}, {}, {}, 0, 0
+  for pc = 0, 11 do n[pc], l[pc] = STRAY, 0.02 end
+  for _, iv in ipairs(k[1]) do
+    has[iv] = true
+    n[iv] = iv == 0 and 1.15 or iv == 7 and 0.95 or (iv == 2 and #k[1] > 3) and 0.7 or 1.0
+    l[iv] = iv == 0 and 1.0 or iv == 7 and 0.22 or (iv == 3 or iv == 4) and 0.16 or 0.07
+  end
+  for pc = 0, 11 do nt, lt = nt + n[pc], lt + l[pc] end
+  for pc = 0, 11 do n[pc], l[pc] = math.log(n[pc] / nt), math.log(l[pc] / lt) end
+  -- On each root, so that nothing is worked out twice.
+  k.has, k.on = has, {}
+  for r = 0, 11 do
+    local rn, rl = {}, {}
+    for pc = 0, 11 do rn[pc], rl[pc] = n[(pc - r) % 12], l[(pc - r) % 12] end
+    k.on[r] = { notes = rn, low = rl }
+  end
+end
+
+-- How much each note tells of the harmony. The tune tells least: the highest
+-- thing sounding, struck by itself or well above what is struck with it. A
+-- short note off the beat tells more than its length: that is where a broken
+-- chord's other notes are. `notes` in order of start, then pitch.
+local function tells(notes)
+  local out, longest = {}, 0
+  for _, n in ipairs(notes) do longest = math.max(longest, n.len) end
+  for i, n in ipairs(notes) do
+    out[i] = 1
+    if n.len < 0.6 and (n.start + 1/16) % 1 > 0.2 then out[i] = 2.6 end
+    if n.pitch >= 60 then
+      local stop, covered, under, ofChord, with = n.start + n.len, 0, false, false, 0
+      local function look(o)
+        local shared = math.min(stop, o.start + o.len) - math.max(n.start, o.start)
+        if shared <= 0.02 then return end
+        if o.pitch > n.pitch then covered = covered + shared return end
+        under = true
+        local apart = n.pitch - o.pitch
+        if math.abs(o.start - n.start) >= 1/16 then return end
+        if apart <= 3 then ofChord = true
+        elseif apart <= 16 and math.abs(o.start + o.len - stop) < 1/16 then
+          with = with + 1
+          if with >= 2 then ofChord = true end
+        end
+      end
+      local j = i + 1
+      while notes[j] and notes[j].start < stop do look(notes[j]); j = j + 1 end
+      j = i - 1
+      while notes[j] and notes[j].start + longest > n.start do look(notes[j]); j = j - 1 end
+      if under and not ofChord and covered * 5 < n.len then out[i] = out[i] * 0.15 end
+    end
+  end
+  return out
+end
+
+-- How much of each pitch class sounds in each beat, and of the lowest part's.
+-- Beats are quarter notes; `beats[1]` starts at `from`.
+local function hearBeats(notes, from, count, barBeats, tell)
+  local beats, lowest = {}, {}
+  for b = 1, count do
+    local n, l = {}, {}
+    for pc = 0, 11 do n[pc], l[pc] = 0, 0 end
+    beats[b], lowest[b] = { notes = n, low = l, inBar = (from + b - 1) % barBeats, total = 0 }, 200
+  end
+  local function each(n, f)
+    local b = math.max(1, math.floor(n.start - from + 1e-9) + 1)
+    while b <= count and from + b - 1 < n.start + n.len - 1e-9 do
+      f(b, math.min(from + b, n.start + n.len) - math.max(from + b - 1, n.start))
+      b = b + 1
+    end
+  end
+  for _, n in ipairs(notes) do
+    each(n, function(b, much) if much > 0.1 then lowest[b] = math.min(lowest[b], n.pitch) end end)
+  end
+  for i, n in ipairs(notes) do
+    each(n, function(b, much)
+      local w, beat, pc = much * tell[i], beats[b], n.pitch % 12
+      beat.notes[pc], beat.total = beat.notes[pc] + w, beat.total + w
+      if n.pitch < 60 and n.pitch < lowest[b] + 3 then beat.low[pc] = beat.low[pc] + w end
+    end)
+  end
+  return beats
+end
+
+-- What each beat says for each chord.
+local function weigh(beats)
+  local says = {}
+  for b, beat in ipairs(beats) do
+    local s, sounding, lt = {}, {}, 0
+    for pc = 0, 11 do
+      lt = lt + beat.low[pc]
+      if beat.notes[pc] > 0 then sounding[#sounding + 1] = pc end
+    end
+    local nw = beat.total > 0 and WEIGHT * math.min(1, beat.total / 1.5) / beat.total or 0
+    local lw = lt > 0 and LOW_WEIGHT * math.min(1, lt / 0.5) / lt or 0
+    for q, k in ipairs(KINDS) do
+      for r = 0, 11 do
+        local x, on = 0, k.on[r]
+        for i = 1, #sounding do
+          local pc = sounding[i]
+          x = x + nw * beat.notes[pc] * on.notes[pc] + lw * beat.low[pc] * on.low[pc]
+        end
+        s[(q - 1) * 12 + r + 1] = x
+      end
+    end
+    says[b] = s
+  end
+  return says
+end
+
+local function cut(beats, says, barBeats, inKey)
+  local count, states, prior = #beats, #KINDS * 12, {}
+  for q, k in ipairs(KINDS) do
+    for r = 0, 11 do
+      local p = -RARE * k[2]
+      if inKey then for _, iv in ipairs(k[1]) do p = p - OUT_OF_KEY * (1 - inKey[(r + iv) % 12]) end end
+      prior[(q - 1) * 12 + r + 1] = p
+    end
+  end
+  local top, begins, what = { [0] = 0 }, {}, {}
+  for e = 1, count do
+    top[e] = -math.huge
+    if beats[e].total <= 1e-9 then top[e], begins[e], what[e] = top[e - 1], e - 1, false end
+    local sum = {}
+    for i = 1, states do sum[i] = 0 end
+    for a = e, math.max(1, e - LONGEST + 1), -1 do
+      local s, m, w = says[a], -math.huge, 1
+      for i = 1, states do
+        local x = sum[i] + s[i]
+        sum[i] = x
+        x = x + prior[i]
+        if x > m then m, w = x, i end
+      end
+      if beats[a].total > 1e-9 then      -- a chord starts where something sounds
+        local at = beats[a].inBar
+        local cost = at == 0 and CHANGE or (barBeats % 2 == 0 and at == barBeats / 2) and CHANGE_HALF or CHANGE_BEAT
+        local v = top[a - 1] + m - cost
+        if v > top[e] then top[e], begins[e], what[e] = v, a - 1, w end
+      end
+    end
+  end
+  local back, out, e = {}, {}, count
+  while e > 0 do
+    if what[e] then
+      local w = what[e] - 1
+      back[#back + 1] = { from = begins[e], to = e, root = w % 12, kind = KINDS[w // 12 + 1] }
+    end
+    e = begins[e]
+  end
+  for i = #back, 1, -1 do
+    local c, prev = back[i], out[#out]
+    if prev and prev.to == c.from and prev.root == c.root and prev.kind == c.kind then prev.to = c.to
+    else out[#out + 1] = c end
+  end
+  return out
+end
+
+local IN_MAJOR = { [0]=1,0,1,0,1,1,0,1,0,1,0,1 }
+local IN_MINOR = { [0]=1,0,1,1,0,1,0,1,1,.3,1,.6 }
+
+-- Every key, best first: how its profile fits the notes, less time outside
+-- it, more for its own chords and a fifth falling home.
+local function rankKeys(beats, chords)
+  local all, total = {}, 0
+  for pc = 0, 11 do all[pc] = 0 end
+  for _, b in ipairs(beats) do for pc = 0, 11 do all[pc], total = all[pc] + b.notes[pc], total + b.notes[pc] end end
+  local out, xs = {}, {}
+  if total <= 0 then total = 1 end
+  -- A tune by itself makes no chords worth going by: the fewer notes to a
+  -- beat, the more it is judged as one, by the time on its home chord and
+  -- where it starts and ends.
+  local kinds, sounding, firstNote, lastNote = 0, 0, nil, nil
+  for _, b in ipairs(beats) do
+    local here, most = 0, 0
+    for pc = 0, 11 do
+      if b.notes[pc] > 0.1 then here = here + 1 end
+      if b.notes[pc] > b.notes[most] then most = pc end
+    end
+    if here > 0 then
+      kinds, sounding = kinds + here, sounding + 1
+      firstNote, lastNote = firstNote or most, most
+    end
+  end
+  local tune = sounding > 0 and math.max(0, math.min(1, 2.5 - kinds / sounding)) or 0
   for tonic = 0, 11 do
     for _, mode in ipairs({ M.MAJOR, M.MINOR }) do
-      local rotated = {}
-      for i = 0, 11 do rotated[i + 1] = PROFILE[mode][(i - tonic) % 12 + 1] end
-      local score = correlate(hist, rotated)
-
-      local inScale, outside = {}, 0
-      for _, iv in ipairs(M.SCALES[mode].iv) do inScale[(tonic + iv) % 12] = true end
-      if mode == M.MINOR then inScale[(tonic + 11) % 12] = true end
-      for pc = 0, 11 do if not inScale[pc] then outside = outside + at(pc) end end
-      local third = mode == M.MAJOR and 4 or 3
-      local triad = at(tonic) + at(tonic + third) + at(tonic + 7)
-      score = score - M.KEY_OUTSIDE * outside / total + M.KEY_TRIAD * triad / total
-
-      if lastPc == tonic then score = score + M.KEY_END_BONUS end
-      if firstPc == tonic then score = score + M.KEY_START_BONUS end
-      local rootName = (mode == M.MAJOR and MAJOR_ROOT or MINOR_ROOT)[tonic + 1]
-      ranked[#ranked + 1] = { root = M.rootIndex(rootName), scale = mode, score = score }
+      local minor = mode == M.MINOR
+      local ys, inside = PROFILE[mode], minor and IN_MINOR or IN_MAJOR
+      local outside, foreign = 0, 0      -- foreign: a minor key's raised seventh is its own
+      for i = 0, 11 do
+        xs[i + 1] = all[(i + tonic) % 12]
+        outside = outside + xs[i + 1] * (1 - inside[i])
+        if inside[i] < 0.5 then foreign = foreign + xs[i + 1] end
+      end
+      local like = correlate(xs, ys)
+      local score = like - 3 * outside / total
+      local function home(c)
+        return c.root == tonic and (c.kind.has[3] or false) == minor
+      end
+      local fit, time, fall = 0, 0, 0
+      for i, c in ipairs(chords) do
+        local len, min, dim, d = c.to - c.from, c.kind.has[3] or false, not c.kind.has[7], (c.root - tonic) % 12
+        local own = d == 0 and min == minor and not dim
+        fit = fit + len * (own and 1 or (d == 7 and not dim and (not min or minor)) and 0.6 or (d == 5 and min == minor) and 0.5 or 0)
+        time = time + len
+        if own and i > 1 and chords[i - 1].root == (tonic + 7) % 12 then fall = fall + 1 end
+      end
+      if time > 0 then
+        score = score + 1.2 * fit / time + math.min(0.3, fall / #chords)
+        if home(chords[1]) then score = score + 0.15 end
+        if home(chords[#chords]) then score = score + 0.3 end
+      end
+      if tune > 0 then
+        local asTune = like - foreign / total + 0.6 * (xs[1] + xs[minor and 4 or 5] + xs[8]) / total
+          + (lastNote == tonic and 0.2 or 0) + (firstNote == tonic and 0.05 or 0)
+        score = score * (1 - tune) + asTune * tune
+      end
+      out[#out + 1] = { tonic = tonic, mode = mode, score = score }
     end
+  end
+  table.sort(out, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    if a.tonic ~= b.tonic then return a.tonic < b.tonic end
+    return a.mode < b.mode
+  end)
+  return out
+end
+
+local function inOrder(notes)
+  local out = {}
+  for i, n in ipairs(notes) do out[i] = n end
+  table.sort(out, function(a, b)
+    if a.start ~= b.start then return a.start < b.start end
+    return a.pitch < b.pitch
+  end)
+  return out
+end
+
+--[[  The chords of some notes, { { start, stop, root, kind }, ... } in quarter
+      notes, `kind` its intervals; and the keys, best first, { tonic, mode,
+      score }; and how much each note tells of the harmony, 0 to 1 (a tune's
+      little). ]]
+function M.findChords(notes, barBeats)
+  barBeats = barBeats or 4
+  if #notes == 0 then return {}, {} end
+  notes = inOrder(notes)
+  local from, finish = math.floor(notes[1].start / barBeats + 1e-9) * barBeats, 0
+  for _, n in ipairs(notes) do finish = math.max(finish, n.start + n.len) end
+  local count = math.max(1, math.ceil(finish - from - 1e-6))
+  local tell = tells(notes)
+  local beats = hearBeats(notes, from, count, barBeats, tell)
+  for i = 1, #tell do tell[i] = math.min(1, tell[i]) end
+  local forKey = hearBeats(notes, from, count, barBeats, tell)
+  local says = weigh(beats)
+  local found = cut(beats, says, barBeats, nil)
+  local keys = rankKeys(forKey, found)
+  -- A second look with the key known; music that is not in one is not pulled into it.
+  local best = rankKeys(beats, found)[1]
+  local inKey, inside, total = {}, 0, 0
+  for i = 0, 11 do inKey[(i + best.tonic) % 12] = (best.mode == M.MINOR and IN_MINOR or IN_MAJOR)[i] >= 0.6 and 1 or 0 end
+  for _, b in ipairs(beats) do for pc = 0, 11 do total, inside = total + b.notes[pc], inside + b.notes[pc] * inKey[pc] end end
+  if inside >= 0.88 * total then found = cut(beats, says, barBeats, inKey) end
+  local told = {}
+  for i, n in ipairs(notes) do told[n] = tell[i] end
+  local out = {}
+  for i, c in ipairs(found) do out[i] = { start = from + c.from, stop = from + c.to, root = c.root, kind = c.kind[1] } end
+  return out, keys, told
+end
+
+--[[  notes: { {pitch, start, len}, ... }. Returns the ranked candidates, best
+      first, each { root = index into ROOTS, scale = MAJOR or MINOR, score =
+      number }. What the music starts and ends on is counted by the finder
+      itself now, so the first and last pitch classes callers give are not used. ]]
+function M.detectKey(notes, _, _, barBeats)
+  local _, keys = M.findChords(notes, barBeats)
+  local ranked = {}
+  for _, k in ipairs(keys) do
+    local name = (k.mode == M.MAJOR and MAJOR_ROOT or MINOR_ROOT)[k.tonic + 1]
+    ranked[#ranked + 1] = { root = M.rootIndex(name), scale = k.mode, score = k.score }
   end
   table.sort(ranked, function(a, b)
     if a.score ~= b.score then return a.score > b.score end
