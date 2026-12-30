@@ -18,7 +18,7 @@
  *                 Needs ReaImGui, from the ReaTeam Extensions repository.
  * Author:         Kallum Shah
  * Links:          https://github.com/KallumS/Midi-Variator
- * Version:        1.6
+ * Version:        1.7
  * Provides:
  *   mv_theory.lua
  *   mv_vary.lua
@@ -389,6 +389,14 @@ local function shownLists()
   return out
 end
 
+-- What to say when Place could not do something. Place puts everything back
+-- first; if even that failed, REAPER's own Undo still can.
+local function failed(what)
+  say(what .. (Place.halfDone and " Some items may have changed: choose Undo in REAPER’s Edit menu."
+                               or " Nothing was changed. Try again.")
+      .. (Place.lastError and (" (%s)"):format(Place.lastError) or ""), true)
+end
+
 local function makeThem()
   Place.auditionStop()
   if not sourcesAlive() then
@@ -420,7 +428,7 @@ local function makeThem()
   end
   local result, made = Place.make(jobs)
   if result ~= Place.OK then
-    say("REAPER couldn’t make the items. Try again.", true)
+    failed("REAPER couldn’t make the items.")
     return
   end
   say(("Made %s after “%s”. They’re selected — click Vary Selected in Place to vary them again."):format(
@@ -443,6 +451,7 @@ local function varySelected()
     local var = V.vary(work, an, o, V.seedFor(ui.seed, k, 97), T, historyFor(table.unpack(srcs)))
     return V.split(var.notes, combined)
   end, st.together == 1)
+  if result == Place.FAILED then failed("REAPER couldn’t vary the items."); return end
   newSeed()
   if result ~= Place.OK then say("Select the MIDI items to vary first.", true); return end
   -- Re-read replaced sources first: reading clears the status line.
@@ -454,6 +463,7 @@ end
 local function restoreSelected()
   Place.auditionStop()
   local result, count = Place.restore(Place.selectedItems())
+  if result == Place.FAILED then failed("REAPER couldn’t put the original back."); return end
   if result ~= Place.OK then say("None of the selected items is a variation. Select a variation and try again.", true); return end
   if not sourcesAlive() then load(true) end
   say(("Put the original back in %s."):format(plural(count, "item")))
@@ -992,7 +1002,9 @@ local function drawVariations()
     if playing then Place.auditionStop()
     else
       if ui.dirty then rebuild() end
-      if Place.auditionStart(ui.srcs, shownLists()) ~= Place.OK then
+      local result = Place.auditionStart(ui.srcs, shownLists())
+      if result == Place.FAILED then failed("REAPER couldn’t play the variation.")
+      elseif result ~= Place.OK then
         say("The item is no longer in the project. Select it and click Use Selected Items.", true)
       end
       ui.heard = { runs = ui.runs, show = ui.show }
@@ -1004,7 +1016,7 @@ local function drawVariations()
       "Nothing is added to the project or the undo history.")
   -- Stepped, or changed, while it plays: the new one comes straight in.
   if Place.auditioning() and ui.heard and (ui.heard.runs ~= ui.runs or ui.heard.show ~= ui.show) then
-    Place.auditionSwap(shownLists())
+    if Place.auditionSwap(shownLists()) == Place.FAILED then failed("REAPER couldn’t play the variation.") end
     ui.heard = { runs = ui.runs, show = ui.show }
   end
 

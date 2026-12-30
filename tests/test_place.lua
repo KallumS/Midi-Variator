@@ -315,16 +315,29 @@ do
   balanced("restore of nothing")
 end
 
--- Items whose MIDI is shared, on disk, or looped are replaced, never
--- rewritten: rewriting would change the other copies (or the file) too.
+-- Every MIDI item has a pool id, shared or not (REAPER 7.86). Having one is
+-- no reason to replace an item.
+P.reset()
+do
+  local tr = P.track("Keys")
+  local item = P.item(tr, 0, 16, F.twinkle, "Twinkle")
+  local _, chunk = reaper.GetItemStateChunk(item, "", false)
+  ok(chunk:find("POOLEDEVTS", 1, true), "set up: an ordinary item has a pool id")
+  ok(Place.canRewrite(Place.readItem(item)), "an ordinary item is rewritten where it is")
+end
+
+-- Items whose MIDI is on disk or looped are replaced, never rewritten:
+-- rewriting would change the file, or every pass of the loop.
 for _, case in ipairs({
-  { "pooled", { pooled = true } },
   { "a .mid file", { file = "/music/motif.mid" } },
   { "looped", { loop = true, srcLen = 8 } },
 }) do
   P.reset()
   local tr = P.track("Keys")
-  local item = P.item(tr, 0, 16, F.twinkle, "Twinkle", case[2])
+  case[2].mute = true
+  local notes = V.copyNotes(F.twinkle)
+  notes[#notes + 1] = { pitch = 50, start = 1, len = 1, vel = 90, muted = true }
+  local item = P.item(tr, 0, 16, notes, "Twinkle", case[2])
   local twin = P.item(tr, 16, 16, F.twinkle, "Twinkle", case[2])
   P.selected = { item }
   local before = P.notesOf(twin)
@@ -338,9 +351,213 @@ for _, case in ipairs({
   local new = P.selected[1]
   ok(new and new.alive and new ~= item, case[1] .. ": by a new one, selected")
   eq(P.posQN(new), 0, case[1] .. ": in the same place")
+  eq(new.mute, 1, case[1] .. ": still muted")
+  local muted = 0
+  for _, n in ipairs(P.notesOf(new)) do if n.muted then muted = muted + 1 end end
+  eq(muted, case[2].loop and 2 or 1, case[1] .. ": its muted notes come too, once a pass")
   same(P.notesOf(twin), before, case[1] .. ": and the other copy is untouched")
   ok(new.ext.MidiVariator ~= nil, case[1] .. ": carrying its original")
   balanced(case[1])
+end
+
+-- A pooled copy is made independent and rewritten where it is, so it keeps
+-- everything REAPER keeps on it; the other copies never change.
+P.reset()
+do
+  local tr = P.track("Keys")
+  local item = P.item(tr, 0, 16, F.twinkle, "Twinkle", { pooled = true, mute = true })
+  local twin = P.item(tr, 16, 16, F.twinkle, "Twinkle", { pooled = true })
+  item.take.fx = "a take effect"
+  local before = P.notesOf(twin)
+  ok(not Place.canRewrite(Place.readItem(item)), "pooled: not rewritten as it is")
+  eq(Place.varyInPlace({ item }, function() return { { pitch = 72, start = 0, len = 1, vel = 90 } } end),
+     Place.OK, "pooled: varied")
+  ok(item.alive and P.selected[1] == item, "pooled: the same item")
+  eq(#P.notesOf(item), 1, "pooled: holding the variation")
+  same(P.notesOf(twin), before, "pooled: the other copy is untouched")
+  eq(item.mute, 1, "pooled: still muted")
+  eq(item.take.fx, "a take effect", "pooled: with its take effects")
+  eq(Place.restore({ item }), Place.OK, "pooled: put back")
+  same(P.notesOf(item), before, "pooled: the original again")
+  balanced("pooled")
+end
+
+-- Notes outside a trimmed item's edges are not heard, but they are the
+-- user's: varied, put back and extended, all of the music is there.
+for _, case in ipairs({ { "trimmed", {} }, { "trimmed and pooled", { pooled = true } },
+                        { "trimmed, a .mid file", { file = "/music/motif.mid" } } }) do
+  P.reset()
+  local tr = P.track("Keys")
+  local all = {
+    { pitch = 60, start = 0, len = 1 },     -- hidden before
+    { pitch = 62, start = 3, len = 2 },     -- across the left edge
+    { pitch = 64, start = 5, len = 1 },     -- heard
+    { pitch = 65, start = 7, len = 3 },     -- across the right edge
+    { pitch = 67, start = 12, len = 1 },    -- hidden after
+  }
+  local opts = { offs = 4, srcLen = 16, ccs = { { at = 0, m2 = 64, m3 = 127 }, { at = 13, m2 = 64, m3 = 0 } } }
+  for k, v in pairs(case[2]) do opts[k] = v end
+  local item = P.item(tr, 8, 4, all, "Trim", opts)
+  if opts.pooled then P.item(tr, 40, 4, all, "Trim", opts) end
+  local before = P.notesOf(item)
+  P.selected = { item }
+  local function variation() return { { pitch = 72, start = 1, len = 1, vel = 90 } } end
+  eq(Place.varyInPlace({ item }, variation), Place.OK, case[1] .. ": varied")
+  item = P.selected[1]
+  local pitches = {}
+  for _, n in ipairs(P.notesOf(item)) do pitches[#pitches + 1] = n.pitch .. "@" .. n.start end
+  eq(table.concat(pitches, " "), "60@-4.0 72@1.0 67@8.0", case[1] .. ": the hidden notes stay, the heard are varied")
+  eq(#item.take.ccs, 2, case[1] .. ": and the hidden pedal")
+  eq(P.posQN(item), 8, case[1] .. ": in the same place")
+  eq(item.len, 2, case[1] .. ": the same length")
+  Place.varyInPlace({ item }, variation)
+  eq(#P.notesOf(P.selected[1]), 3, case[1] .. ": varied again, nothing piles up")
+  -- Extended to show everything while it is a variation, then put back.
+  item = P.selected[1]
+  item.pos, item.len, item.take.offs = 2, 8, 0
+  eq(Place.restore({ item }), Place.OK, case[1] .. ": put back")
+  item = P.selected[1]
+  local whole = {}
+  for i, n in ipairs(before) do whole[i] = { pitch = n.pitch, start = n.start + 4, len = n.len, vel = n.vel } end
+  same(P.notesOf(item), whole, case[1] .. ": every note of the original, whole")
+  balanced(case[1])
+end
+
+-- A variation from before 1.7 has no record of its edges: its notes are all
+-- the variation's, and are replaced as before.
+P.reset()
+do
+  local tr = P.track("Keys")
+  local item = P.item(tr, 0, 4, { { pitch = 72, start = 0, len = 1 }, { pitch = 74, start = 5, len = 1 } }, "Old",
+                      { srcLen = 8 })
+  item.ext.MidiVariator = V.encode({ { pitch = 60, start = 0, len = 1, vel = 90, chan = 0 } }, 4, "Old", 1)
+  Place.restore({ item })
+  same(P.notesOf(item), { { pitch = 60, start = 0, len = 1, vel = 90 } }, "an older variation is put back too")
+end
+
+-- A looped item that starts part-way into its source wraps round, even
+-- when it is no longer than the source.
+P.reset()
+do
+  local tr = P.track("Keys")
+  local item = P.item(tr, 0, 4, { { pitch = 60, start = 0, len = 1 }, { pitch = 64, start = 3, len = 1 } },
+                      "Wrap", { loop = true, srcLen = 4, offs = 2 })
+  local s = Place.readItem(item)
+  eq(#s.notes, 2, "a wrapped loop: both notes are read")
+  eq(s.notes[1].pitch .. "@" .. s.notes[1].start, "64@1.0", "the end of the source first")
+  eq(s.notes[2].pitch .. "@" .. s.notes[2].start, "60@2.0", "then its start, after the loop point")
+  ok(not Place.canRewrite(s), "and it counts as looping")
+  local short = P.item(tr, 8, 2, { { pitch = 60, start = 0, len = 1 } }, "Inside", { loop = true, srcLen = 4, offs = 2 })
+  ok(Place.canRewrite(Place.readItem(short)), "one that ends before the loop point does not")
+end
+
+------------------------------------------------------------------------------
+-- REAPER failing part-way: everything as it was, and nothing left open
+------------------------------------------------------------------------------
+
+local function plainNote() return { { pitch = 72, start = 0, len = 1, vel = 90 }, { pitch = 74, start = 1, len = 1, vel = 90 } } end
+
+for _, how in ipairs({ "refuse", "raise" }) do
+  for _, f in ipairs({
+    { "MIDI_InsertNote", 3 }, { "MIDI_DeleteNote", 2 }, { "GetItemStateChunk", 1 }, { "GetItemStateChunk", 2 },
+    { "SetItemStateChunk", 1, true }, { "CreateNewMIDIItemInProj", 1 }, { "MIDI_InsertCC", 1 },
+    { "DeleteTrackMediaItem", 1, true },
+  }) do
+    local what = ("%s, call %d, %s"):format(f[1], f[2], how)
+    P.reset()
+    local tr = P.track("Keys")
+    local ccs = { { at = 0, m2 = 64, m3 = 127 } }
+    local items = {
+      P.item(tr, 0, 16, F.twinkle, "Plain", { ccs = ccs }),
+      P.item(tr, 16, 16, F.ode, "Pooled", { pooled = true }),
+      P.item(tr, 48, 16, F.twinkle, "File", { file = "/a.mid", ccs = ccs }),
+    }
+    local twin = P.item(tr, 32, 16, F.ode, "Pooled", { pooled = true })
+    items[4] = twin
+    local before = {}
+    for i, it in ipairs(items) do before[i] = P.notesOf(it) end
+    P.fail[f[1]] = { at = f[2], how = how, once = f[3] }
+    local ran, result = pcall(Place.varyInPlace, { items[1], items[2], items[3] }, plainNote)
+    P.fail = {}
+    ok(ran, what .. ": the error does not escape")
+    eq(result, Place.FAILED, what .. ": reported, not called a success")
+    ok(Place.lastError, what .. ": with the reason")
+    ok(not Place.halfDone, what .. ": and nothing left half done")
+    eq(#tr.items, 4, what .. ": no item more or less")
+    for i, it in ipairs(items) do
+      ok(it.alive, what .. ": item " .. i .. " still there")
+      same(P.notesOf(it), before[i], what .. ": item " .. i .. " as it was")
+      ok((it.ext.MidiVariator or "") == "", what .. ": item " .. i .. " not marked as a variation")
+    end
+    eq(twin.pool, items[2].pool, what .. ": the pooled copies still pooled")
+    balanced(what)
+  end
+end
+
+-- The music engine raising, and Make and Put Back.
+P.reset()
+do
+  local tr = P.track("Keys")
+  local item = P.item(tr, 0, 16, F.twinkle, "Twinkle")
+  local before = P.notesOf(item)
+  local ran, result = pcall(Place.varyInPlace, { item }, function() error("a slip in the engine") end)
+  ok(ran and result == Place.FAILED, "an error in the engine is reported")
+  ok(Place.lastError and Place.lastError:find("a slip in the engine", 1, true), "in its own words")
+  same(P.notesOf(item), before, "and changes nothing")
+  balanced("an engine error")
+
+  local src = Place.readItem(item)
+  for _, how in ipairs({ "refuse", "raise" }) do
+    P.fail.MIDI_InsertNote = { at = 20, how = how }
+    ran, result = pcall(Place.make, { { src = src, variations = { src.notes, src.notes } } })
+    P.fail = {}
+    ok(ran and result == Place.FAILED, "make: a note " .. how .. "d is a failure")
+    eq(#tr.items, 1, "make: and nothing is left behind")
+    balanced("make, " .. how)
+
+    Place.varyInPlace({ item }, plainNote)
+    P.fail.MIDI_InsertNote = { at = 3, how = how }
+    ran, result = pcall(Place.restore, { item })
+    P.fail = {}
+    ok(ran and result == Place.FAILED, "put back: a note " .. how .. "d is a failure")
+    eq(#P.notesOf(item), 2, "put back: the variation is still there")
+    balanced("put back, " .. how)
+    Place.restore({ item })
+    same(P.notesOf(item), before, "put back: and works the next time")
+
+    -- Audition: starting, and swapping while it plays.
+    P.selected = { item }
+    P.cursor = 3
+    src = Place.readItem(item)
+    P.fail.MIDI_InsertNote = { at = 2, how = how }
+    ran, result = pcall(Place.auditionStart, { src }, { plainNote() })
+    P.fail = {}
+    ok(ran and result == Place.FAILED, "audition: a note " .. how .. "d is a failure")
+    eq(#tr.items, 1, "audition: no temporary item left")
+    eq(item.mute, 0, "audition: the original not left muted")
+    eq(P.cursor, 3, "audition: the cursor where it was")
+    balanced("audition, " .. how)
+    Place.auditionStart({ src }, { plainNote() })
+    P.fail.MIDI_InsertNote = { at = 2, how = how }
+    ran, result = pcall(Place.auditionSwap, { plainNote() })
+    P.fail = {}
+    ok(ran and result == Place.FAILED, "swap: a note " .. how .. "d is a failure")
+    ok(not Place.auditioning(), "swap: and the audition stops")
+    eq(#tr.items, 1, "swap: nothing left behind")
+    eq(item.mute, 0, "swap: the original heard again")
+    balanced("swap, " .. how)
+  end
+end
+
+-- If even putting things back fails, it says so.
+P.reset()
+do
+  local tr = P.track("Keys")
+  P.fail.MIDI_InsertNote = { at = 1, how = "refuse" }
+  P.fail.SetItemStateChunk = { at = 1, how = "refuse" }
+  eq(Place.varyInPlace({ P.item(tr, 0, 16, F.twinkle, "Twinkle") }, plainNote), Place.FAILED, "a failed rollback fails")
+  ok(Place.halfDone, "and says the item needs Undo")
+  balanced("a failed rollback")
 end
 
 ------------------------------------------------------------------------------
