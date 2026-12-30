@@ -14,5 +14,5 @@ place. Decision [0017](../decisions/0017-changes-are-whole-or-not-at-all.md).
 - **The mock had agreed with the bug**: it gave a pool id only to pooled
   items. It now pools as REAPER does, and can be told to refuse or raise.
 - Twelve sabotages with `tools/bite.sh`, one or more for each fault: all bit.
-- **Not done:** the window itself has not been tried in REAPER, and 1.7 is not
-  in the index.
+- **Not done:** the window itself has not been tried in REAPER. 1.7 was
+  released the same day, at the user's word.

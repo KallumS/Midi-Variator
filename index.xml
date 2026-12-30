@@ -87,6 +87,13 @@
         <source file="mv_vary.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/mv_vary.lua</source>
         <source file="mv_place.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/d57d7de708aaa359eeebcb1e3e75522acc7200d7/reascripts/mv_place.lua</source>
       </version>
+      <version name="1.7" author="kallums" time="2026-12-30T15:18:26Z">
+        <changelog><![CDATA[Varying in place is safe: ordinary and pooled items are changed where they sit, keeping their take effects, extra takes, muted notes and mute. Notes hidden outside a trimmed item's edges are kept, and Put Back the Original restores every note in full. If REAPER refuses a step, everything is put back and the window says why. Looped items that start part-way in are read in full. Chord names read the same in every key.]]></changelog>
+        <source main="main" file="Midi Variator.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/7d37469b91b14f2730efbb0b85253a0c9ffbdc53/reascripts/Midi%20Variator.lua</source>
+        <source file="mv_theory.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/7d37469b91b14f2730efbb0b85253a0c9ffbdc53/reascripts/mv_theory.lua</source>
+        <source file="mv_vary.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/7d37469b91b14f2730efbb0b85253a0c9ffbdc53/reascripts/mv_vary.lua</source>
+        <source file="mv_place.lua">https://raw.githubusercontent.com/KallumS/Midi-Variator/7d37469b91b14f2730efbb0b85253a0c9ffbdc53/reascripts/mv_place.lua</source>
+      </version>
     </reapack>
 
   </category>

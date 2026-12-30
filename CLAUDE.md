@@ -386,15 +386,15 @@ load; the test loads nonsense to prove it.
 
 | | |
 | --- | --- |
-| 1.0 | First version. On `claude/dreamy-maxwell-9q4hfh`, in the index, **not yet merged** and **not yet run in REAPER** - the window has only been driven by the mocked ReaImGui. |
-| 1.1 | The Scale step: a root and scale picker (ScaleView's scales), the pivot, *Stay in the original's notes*, and the step limit. Same branch, same caveats. |
+| 1.0 | First version. Merged to `main`, in the index. First run in REAPER at 1.1.1. |
+| 1.1 | The Scale step: a root and scale picker (ScaleView's scales), the pivot, *Stay in the original's notes*, and the step limit. Merged to `main`. |
 | 1.1.1 | Fix: *Vary selected in place* on pooled, file or looped items raised "MediaItem expected". **Found by the user running it in REAPER** - the first real run; everything else "seems to be working well". |
 | 1.2 | Chord quality: chords changed to a neighbouring quality, read by ScaleView Pro's reader, in the scale unless allowed out. "Chords" split into *Chord voicing* and *Chord quality*. Not yet run in REAPER. |
-| 1.3 | Develop the motif near 100%; arpeggiated chords change quality; untick a change; forms (A A' A A''); vary a melody and its chords together; audition. On `claude/inspiring-hawking-mpmyqg`. **Not yet run in REAPER** - audition especially (muting, the transport, fixed lanes) has only met the mock. |
-| 1.3.1 | The window's words follow Apple's writing guidelines ([0014](docs/decisions/0014-window-text-follows-apples-writing-guidelines.md)): title-style buttons and switches, messages that say what to do, em dashes and curly quotes. On `claude/adoring-feynman-bihxp2`. |
-| 1.4 | The rest of Apple's HIG Foundations ([0015](docs/decisions/0015-apples-hig-foundations.md)): 7:1 text, Text Size up to 200%, 28-point controls, the keyboard alone, the chosen bar, the message at the top. On `ccr-f2d9adc9-lanc9o`, built on the 1.3.1 branch. **Not yet run in REAPER.** |
-| 1.5 | The final sweep of the Foundations: lighter menus, 3:1 edges on boxes and sliders, rows that wrap, a minimum size, Esc lets go first, asking before unticked changes are thrown away, bold headings, the item in the title, named arrows. On `ccr-f2d9adc9-lanc9o`. **Not yet run in REAPER.** |
-| 1.7 | Safe in place ([0017](docs/decisions/0017-changes-are-whole-or-not-at-all.md)): the seven faults of the December review. On `claude/safe-in-place`, **not yet in the index**. `mv_place` was run in real REAPER 7.86 (trimmed, pooled, looped, a refusal, tempo changes, audition, undo); the window has only met the mock. |
+| 1.3 | Develop the motif near 100%; arpeggiated chords change quality; untick a change; forms (A A' A A''); vary a melody and its chords together; audition. Merged to `main`. **Not yet run in REAPER** - audition especially (muting, the transport, fixed lanes) has only met the mock. |
+| 1.3.1 | The window's words follow Apple's writing guidelines ([0014](docs/decisions/0014-window-text-follows-apples-writing-guidelines.md)): title-style buttons and switches, messages that say what to do, em dashes and curly quotes. On `main`. |
+| 1.4 | The rest of Apple's HIG Foundations ([0015](docs/decisions/0015-apples-hig-foundations.md)): 7:1 text, Text Size up to 200%, 28-point controls, the keyboard alone, the chosen bar, the message at the top. On `main`. **Not yet run in REAPER.** |
+| 1.5 | The final sweep of the Foundations: lighter menus, 3:1 edges on boxes and sliders, rows that wrap, a minimum size, Esc lets go first, asking before unticked changes are thrown away, bold headings, the item in the title, named arrows. On `main`, in the index. **Not yet run in REAPER.** |
+| 1.7 | Safe in place ([0017](docs/decisions/0017-changes-are-whole-or-not-at-all.md)): the seven faults of the December review. In the index. `mv_place` was run in real REAPER 7.86 (trimmed, pooled, looped, a refusal, tempo changes, audition, undo); the window has only met the mock. |
 
 **Known limits, all deliberate for now:**
 
