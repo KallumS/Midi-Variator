@@ -1,6 +1,8 @@
 # 0005. An item is rewritten in place only when nothing else shares its MIDI
 
-Taken 2026-09-29. Stands.
+Taken 2026-09-29. Stands, except that `POOLEDEVTS` does not mean shared, and a
+pooled item is now separated and rewritten, not replaced: see
+[0017](0017-changes-are-whole-or-not-at-all.md).
 
 ## Context
 

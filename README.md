@@ -176,14 +176,24 @@ sits. Click it again for a different roll of the dice - it always starts
 from the original, never from the last roll.
 
 Pasted copies are often "pooled" (REAPER's ghost copies, where editing one
-edits them all). Midi Variator notices and replaces each one with its own
-independent item, so varying one copy never changes the others.
+edits them all). Midi Variator notices and makes each one independent first,
+so varying one copy never changes the others.
+
+**What stays as it was:** muted notes, notes hidden outside a trimmed item's
+edges, take effects, extra takes, and pedal and other controllers. If REAPER
+refuses any part of it, everything is put back and the window says so.
+
+**Two kinds of item are replaced by a new one instead:** an item that loops
+(it is written out as what you hear) and an item that plays a `.mid` file from
+disk. The new item keeps the colour, volume, mute, controllers and muted
+notes, but not take effects or extra takes.
 
 ### Putting the original back
 
 Select any variations and click **Put Back the Original** (it appears when
 a selected item is a variation). They play the original again, and can be
-varied again later.
+varied again later. This puts back the **notes**; to get back everything about
+an item that was replaced, use REAPER's Undo.
 
 ### Several items at once - a melody and its chords together
 
