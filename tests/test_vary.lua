@@ -622,6 +622,9 @@ do
   }) do
     eq((T.nameChord(case[1])), case[2], "ScaleView Pro names " .. case[2])
   end
+  -- ScaleView Pro's 0015, December 2026: a draw follows the key (was C7b5/E).
+  eq((T.nameChord({ 52, 54, 58, 60 }, T.key(T.rootIndex("Db"), T.MAJOR))), "Gb7b5/E",
+     "ScaleView Pro names a draw up from the key's root")
 end
 
 local function qualityOnly(outside)

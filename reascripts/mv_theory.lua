@@ -947,8 +947,12 @@ function M.nameChord(pitches, key)
   -- Past a certain thickness there is no chord left to find, only a cluster.
   if count > 7 then return spellOut(), nil, bass end
 
+  --[[  Counted up from the key's root rather than from C, so that a draw
+      nothing below settles goes the same way when a chord and its key are
+      moved together (ScaleView Pro's decision 0015). ]]
   local best
-  for root = 0, 11 do
+  for step = 0, 11 do
+    local root = (key.tonic + step) % 12
     if classes[root] then
       local has = {}
       for pc = 0, 11 do

@@ -169,6 +169,11 @@ variation of every fixture at four amounts and 40 seeds - 2,240 - comes out
 note for note as before; the words change in 7, all in `walking`, where Bar 3
 "Cmaj7 became `Gadd11/C`" now reads "Cmaj7 became `Cmaj7sus2`".
 
+**29 December 2026: ScaleView Pro's 0015.** A draw nothing else settles goes to
+the first root counting up from the key's own, not from C, so a chord reads the
+same way in every key. Diffed against Pro 1.4.0 over 53,484 voicings in seven
+keys: no differences. No name moves in C major.
+
 **Re-copied 7 October 2026** for two changes made in Pro, and both change what
 the variator does, not only what it prints, because a quality change is
 applied from the root the reader finds:
