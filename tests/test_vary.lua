@@ -622,6 +622,9 @@ do
   }) do
     eq((T.nameChord(case[1])), case[2], "ScaleView Pro names " .. case[2])
   end
+  -- ScaleView Pro's 0015, December 2026: a draw follows the key (was C7b5/E).
+  eq((T.nameChord({ 52, 54, 58, 60 }, T.key(T.rootIndex("Db"), T.MAJOR))), "Gb7b5/E",
+     "ScaleView Pro names a draw up from the key's root")
 end
 
 local function qualityOnly(outside)
@@ -1465,6 +1468,21 @@ do
     end
   end
   ok(moves.transpose and moves.invert, "the close tune is inverted and sequenced")
+end
+
+------------------------------------------------------------------------------
+-- The key, by Kalibre's finder (0016)
+------------------------------------------------------------------------------
+
+-- Two, five, one, four ends away from home: its key is still its one, told by
+-- its chords. The note it ends on used to settle it, as F major.
+do
+  local notes = {}
+  for i, ch in ipairs({ { 38, 62, 65, 69 }, { 43, 59, 62, 67 }, { 48, 60, 64, 67 }, { 41, 60, 65, 69 } }) do
+    for _, p in ipairs(ch) do notes[#notes + 1] = { pitch = p, start = (i - 1) * 4, len = 4, vel = 100 } end
+  end
+  local best = T.detectKey(notes, 2, 5)[1]
+  eq(T.ROOTS[best.root].name .. " " .. T.SCALES[best.scale].name, "C Major", "ii V I IV is in its I")
 end
 
 C.done()

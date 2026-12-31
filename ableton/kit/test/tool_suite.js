@@ -130,6 +130,12 @@ module.exports = function (o) {
     }
   }
 
+  if (!generate) test(label + ': muted notes it was given stay as they are', () => {
+    const muted = Object.assign({}, TUNE[2], { note_id: 999, pitch: 30, mute: 1, probability: 0.5 });
+    const out = tool().tool(given().concat([muted]), context());
+    assert.deepStrictEqual(out.filter((n) => n.pitch === 30), [muted]);
+  });
+
   test(label + ': a setting changed after an apply asks Live to apply again; before one, it does not', () => {
     const d = tool();
     nudge(d);

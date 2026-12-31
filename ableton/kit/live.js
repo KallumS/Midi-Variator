@@ -62,6 +62,13 @@ var Live = (function () {
     return c;
   }
 
+  // A clip's notes that start in a stretch of it, every field as Live has it.
+  function notesIn(clip, from, span) {
+    var raw = json(clip.call('get_notes_extended', 0, 128, from, span));
+    if (!raw || !Array.isArray(raw.notes)) throw new Error('its notes can’t be read');
+    return raw.notes;
+  }
+
   // The clip being edited: its selected notes if any are selected, else every
   // note in its loop. Starts are from the start of what was taken.
   function clipNotes() {
@@ -72,7 +79,7 @@ var Live = (function () {
     try { raw = json(c.call('get_selected_notes_extended')); selected = raw && raw.notes && raw.notes.length > 0; } catch (e) { raw = null; }
     if (!selected) raw = json(c.call('get_notes_extended', 0, 128, from, Math.max(0, to - from)));
     var notes = ((raw && raw.notes) || []).filter(function (n) { return !n.mute; }).map(function (n) {
-      return { start: n.start_time, len: n.duration, pitch: n.pitch, vel: Math.round(n.velocity) };
+      return { start: n.start_time, len: n.duration, pitch: n.pitch, vel: Math.round(n.velocity), id: n.note_id };
     });
     var first = selected && notes.length ? Math.min.apply(null, notes.map(function (n) { return n.start; })) : from;
     var beats = to - from;
@@ -82,9 +89,11 @@ var Live = (function () {
       first = Math.floor(first / bar) * bar;
       beats = Math.ceil((end - first) / bar) * bar;
     }
-    notes.forEach(function (n) { n.start -= first; });
+    var ids = notes.map(function (n) { return n.id; });
+    notes.forEach(function (n) { n.start -= first; delete n.id; });
     notes.sort(function (a, b) { return a.start - b.start || a.pitch - b.pitch; });
-    return { notes: notes, beats: beats, name: String(one(c, 'name') || ''), selected: selected, drums: drumTrack() };
+    return { notes: notes, beats: beats, name: String(one(c, 'name') || ''), selected: selected, drums: drumTrack(),
+             clip: Number(c.id), from: first, sets: [ids] };   // where This Clip puts a result back
   }
 
   // A track whose instrument is a Drum Rack plays drums: its note numbers name
@@ -97,9 +106,10 @@ var Live = (function () {
     return false;
   }
 
-  function liveNotes(notes) {
+  function liveNotes(notes, lowest) {
+    lowest = lowest || 0;
     return { notes: notes.map(function (n) {
-      return { pitch: Math.max(0, Math.min(127, Math.round(n.pitch))), start_time: Math.max(0, n.start),
+      return { pitch: Math.max(0, Math.min(127, Math.round(n.pitch))), start_time: Math.max(lowest, n.start),
                duration: Math.max(1 / 128, n.len), velocity: Math.max(1, Math.min(127, Math.round(n.vel || 100))), mute: 0 };
     }) };
   }
@@ -108,6 +118,29 @@ var Live = (function () {
     var s = api('live_set');
     try { s.call('begin_undo_step'); } catch (e) { /* Live before 11.1 */ }
     try { return fn(); } finally { try { s.call('end_undo_step'); } catch (e2) { /* as above */ } }
+  }
+
+  // A change to the set is whole, or it does not happen. `fn` is given `undo`,
+  // to say how to take back each thing it makes as it makes it; Live refuses
+  // most things silently, so `fn` checks each one and throws. What was made is
+  // then taken back, last first, inside the same undo step.
+  function whole(fn) {
+    return undoable(function () {
+      var back = [];
+      try { return fn(function (f) { back.push(f); }); } catch (e) {
+        var left = false;
+        while (back.length) { try { back.pop()(); } catch (e2) { left = true; } }
+        return { ok: false, message: 'Live couldn’t finish this: ' + String(e.message || e) + '. ' +
+                 (left ? 'Part of the change is still there. Use Undo in Live to take it back.' : 'So nothing was changed.') };
+      }
+    });
+  }
+  function must(ok, why) { if (!ok) throw new Error(why); }
+  // Writes notes to a clip just made. None there afterwards means a refusal.
+  function fill(clip, notes, beats) {
+    if (!notes.length) return;
+    clip.call('add_new_notes', liveNotes(notes));
+    must(notesIn(clip, 0, Math.max(beats, 1)).length > 0, 'the notes weren’t added');
   }
 
   function show(clip) {
@@ -130,11 +163,13 @@ var Live = (function () {
     for (var i = 0; i < n; i++) if (Number(api('live_set tracks ' + i).id) === Number(track.id)) return i;
     return n - 1;
   }
-  function clipInSlot(slot, notes, beats, name) {
+  function clipInSlot(slot, notes, beats, name, undo) {
     slot.call('create_clip', Math.max(1, beats));
     var clip = api(slot.unquotedpath + ' clip');
+    must(exists(clip), 'the clip wasn’t made');
+    undo(function () { slot.call('delete_clip'); });
     if (name) clip.set('name', name);
-    clip.call('add_new_notes', liveNotes(notes));
+    fill(clip, notes, beats);
     return clip;
   }
   function freeSlot(track, from) {
@@ -145,7 +180,7 @@ var Live = (function () {
     }
     return null;
   }
-  function arrangementClipOn(track, notes, beats, name, at) {
+  function arrangementClipOn(track, notes, beats, name, at, undo) {
     var before = track.getcount('arrangement_clips');
     try { track.call('create_midi_clip', at, Math.max(1, beats)); } catch (e) { /* checked below */ }
     var count = track.getcount('arrangement_clips');
@@ -153,12 +188,13 @@ var Live = (function () {
     for (var i = 0; i < count; i++) {
       var clip = api(track.unquotedpath + ' arrangement_clips ' + i);
       if (Math.abs((+one(clip, 'start_time') || 0) - at) < 1e-6) {
+        undo(function () { track.call('delete_clip', 'id', Number(clip.id)); });
         if (name) clip.set('name', name);
-        clip.call('add_new_notes', liveNotes(notes));
+        fill(clip, notes, beats);
         return true;
       }
     }
-    return false;
+    throw new Error('the new clip can’t be found');
   }
 
   // New notes, as a new clip in the first free slot on this device's track,
@@ -170,10 +206,10 @@ var Live = (function () {
     if (!track) return { ok: false, message: 'This device needs to be on a MIDI track.' };
     var free = freeSlot(track, selectedScene());
     if (!free) return { ok: false, message: 'Every clip slot on this track is full. Add a scene, then try again.' };
-    return undoable(function () {
-      var clip = clipInSlot(free.slot, notes, beats, name);
-      var made = newTracks(track, more, function (t) {
-        clipInSlot(api(t.unquotedpath + ' clip_slots ' + free.at), this.notes, beats, this.name);
+    return whole(function (undo) {
+      var clip = clipInSlot(free.slot, notes, beats, name, undo);
+      var made = newTracks(track, more, undo, function (t) {
+        clipInSlot(api(t.unquotedpath + ' clip_slots ' + free.at), this.notes, beats, this.name, undo);
       });
       show(clip);
       return { ok: true, message: 'Added a clip in scene ' + (free.at + 1) + (made ? ', and ' + made + ' on new tracks beside it.' : '.') };
@@ -186,20 +222,24 @@ var Live = (function () {
     var track = thisTrack();
     if (!track) return { ok: false, message: 'This device needs to be on a MIDI track.' };
     var scene = selectedScene();
-    return undoable(function () {
+    return whole(function (undo) {
       var parts = [{ name: name, notes: notes }].concat(more || []);
-      newTracks(track, parts, function (t) { show(clipInSlot(api(t.unquotedpath + ' clip_slots ' + scene), this.notes, beats, this.name)); });
+      newTracks(track, parts, undo, function (t) { show(clipInSlot(api(t.unquotedpath + ' clip_slots ' + scene), this.notes, beats, this.name, undo)); });
       return { ok: true, message: parts.length === 1 ? 'Added a track beside this one, with the clip in scene ' + (scene + 1) + '.'
                                                      : 'Added ' + parts.length + ' tracks beside this one, with the clips in scene ' + (scene + 1) + '.' };
     });
   }
 
   // Each further part on a new MIDI track, in order, after this one.
-  function newTracks(track, more, put) {
+  function newTracks(track, more, undo, put) {
     if (!more || !more.length) return '';
     var at = trackIndex(track), song = api('live_set');
     more.forEach(function (part, k) {
+      // Checked before it is named: a refusal would leave the next track, the user's own, in its place.
+      var before = song.getcount('tracks');
       song.call('create_midi_track', at + 1 + k);
+      must(song.getcount('tracks') > before, 'the track wasn’t made');
+      undo(function () { song.call('delete_track', at + 1 + k); });
       var t = api('live_set tracks ' + (at + 1 + k));
       t.set('name', part.name);
       put.call(part, t);
@@ -207,19 +247,89 @@ var Live = (function () {
     return more.length === 1 ? 'one more part' : more.length + ' more parts';
   }
 
-  // New notes in place of the notes of the clip being edited, from its loop start.
-  function replaceInClip(notes, beats) {
+  function remove(clip, ids, from, span) {
+    function left() {
+      var there = {};
+      notesIn(clip, from, span).forEach(function (n) { there[n.note_id] = true; });
+      return ids.some(function (id) { return there[id]; });
+    }
+    for (var i = 0; i < ids.length; i += 128) clip.call.apply(clip, ['remove_notes_by_id'].concat(ids.slice(i, i + 128)));
+    if (ids.length && left()) clip.call('remove_notes_by_id', ids);   // the ids as one list
+    must(!ids.length || !left(), 'the old notes weren’t removed');
+  }
+  // A note as Live gave it, in the fields add_new_notes takes.
+  function asRead(n) {
+    var out = {};
+    ['pitch', 'start_time', 'duration', 'velocity', 'mute', 'probability', 'velocity_deviation', 'release_velocity'].forEach(function (k) {
+      if (n[k] !== undefined) out[k] = n[k];
+    });
+    return out;
+  }
+  function sameNotes(a, b) {
+    function key(list) {
+      return list.map(function (n) { return [n.pitch, n.start_time, n.duration, +n.mute].join(' '); }).sort().join('|');
+    }
+    return key(a) === key(b);
+  }
+
+  // New notes in the clip being edited, in place of what was there. `taken` is
+  // what clipNotes gave when the music was read. Selected notes, in the clip
+  // they came from, are replaced where they were and nothing else is touched;
+  // otherwise the result takes the place of every note in the loop. Notes that
+  // are not heard - muted, or outside the loop - always stay.
+  function replaceInClip(notes, beats, taken) {
     var c = detailClip();
     if (!c) return { ok: false, message: 'No MIDI clip is open. Open one in Detail View, then try again.' };
-    var from = +one(c, 'loop_start') || 0;
-    return undoable(function () {
-      var span = Math.max(beats, (+one(c, 'loop_end') || 0) - from);
-      c.call('remove_notes_extended', 0, 128, from, span);
+    var name = '“' + (String(one(c, 'name') || '') || 'the clip') + '”';
+    var loopStart = +one(c, 'loop_start') || 0, loopEnd = +one(c, 'loop_end') || 0;
+    var part = !!(taken && taken.selected && taken.clip === Number(c.id));
+    var from = part ? taken.from : loopStart, span = part ? beats : Math.max(beats, loopEnd - loopStart);
+    var before, old;
+    try { before = notesIn(c, from, span); } catch (e) {
+      return { ok: false, message: 'The notes in ' + name + ' can’t be read, so nothing was changed.' };
+    }
+    if (part) {
+      // The notes last put here, or the ones first taken if Undo brought them back.
+      var here = {};
+      before.forEach(function (n) { here[n.note_id] = true; });
+      taken.sets.forEach(function (ids) { if (ids.length && ids.every(function (id) { return here[id]; })) old = ids; });
+      if (!old) return { ok: false, message: 'The notes taken from ' + name + ' have changed. Select them, click Use Clip, then try again.' };
+    } else {
+      if (before.some(function (n) { return n.start_time >= loopEnd; })) {
+        return { ok: false, message: name + ' has notes after its loop, where this would go. Choose New Clip instead.' };
+      }
+      old = before.filter(function (n) { return !+n.mute; }).map(function (n) { return n.note_id; });
+    }
+    return whole(function (undo) {
+      undo(function () {
+        if (+one(c, 'loop_end') !== loopEnd) c.set('loop_end', loopEnd);
+        if (sameNotes(notesIn(c, from, span), before)) return;
+        c.call('remove_notes_extended', 0, 128, from, span);
+        if (before.length) c.call('add_new_notes', { notes: before.map(asRead) });
+        var now = notesIn(c, from, span);
+        must(sameNotes(now, before), 'the notes weren’t put back');
+        // Put back, they have new ids: match them so the selection is still known.
+        if (part) {
+          var spare = now.slice();
+          taken.sets.push(before.filter(function (n) { return old.indexOf(n.note_id) >= 0; }).map(function (n) {
+            for (var i = 0; i < spare.length; i++) if (sameNotes([spare[i]], [n])) return spare.splice(i, 1)[0].note_id;
+          }));
+        }
+      });
+      remove(c, old, from, span);
+      var kept = {};
+      notesIn(c, from, span).forEach(function (n) { kept[n.note_id] = true; });
       c.call('add_new_notes', liveNotes(notes.map(function (n) {
         return { start: n.start + from, len: n.len, pitch: n.pitch, vel: n.vel };
-      })));
-      if ((+one(c, 'loop_end') || 0) < from + beats) c.set('loop_end', from + beats);
-      return { ok: true, message: 'Replaced the notes in “' + (String(one(c, 'name') || '') || 'the clip') + '”.' };
+      }), from));
+      var added = notesIn(c, from, span).map(function (n) { return n.note_id; }).filter(function (id) { return !kept[id]; });
+      must(!notes.length || added.length > 0, 'the new notes weren’t added');
+      if (!part && loopEnd < from + beats) {
+        c.set('loop_end', from + beats);
+        must(+one(c, 'loop_end') >= from + beats - 1e-6, 'the loop couldn’t be made longer');
+      }
+      if (part) taken.sets.push(added);
+      return { ok: true, message: 'Replaced ' + (part ? 'the selected notes' : 'the notes') + ' in ' + name + '.' };
     });
   }
 
@@ -229,11 +339,13 @@ var Live = (function () {
     var track = thisTrack();
     if (!track) return { ok: false, message: 'This device needs to be on a MIDI track.' };
     var at = +one(api('live_set'), 'current_song_time') || 0;
-    return undoable(function () {
-      if (!arrangementClipOn(track, notes, beats, name, at)) {
+    return whole(function (undo) {
+      if (!arrangementClipOn(track, notes, beats, name, at, undo)) {
         return { ok: false, message: 'This version of Live can\u2019t add Arrangement clips from a device. Choose New Clip instead.' };
       }
-      var made = newTracks(track, more, function (t) { arrangementClipOn(t, this.notes, beats, this.name, at); });
+      var made = newTracks(track, more, undo, function (t) {
+        must(arrangementClipOn(t, this.notes, beats, this.name, at, undo), 'the clip wasn’t made');
+      });
       return { ok: true, message: 'Added a clip to the Arrangement at beat ' + (Math.round(at * 100) / 100 + 1) +
                (made ? ', and ' + made + ' on new tracks beside it.' : '.') };
     });

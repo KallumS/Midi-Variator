@@ -26,3 +26,7 @@ the standing rules; this holds the decisions behind them.
 | [0013](0013-audition-in-the-originals-place.md) | Audition plays the variation in the original's place, on its own track |
 | [0014](0014-window-text-follows-apples-writing-guidelines.md) | The window's text follows Apple's writing guidelines |
 | [0015](0015-apples-hig-foundations.md) | Apple's HIG Foundations are the standard for the window |
+| [0016](0016-the-key-by-kalibres-finder.md) | The key is found by Kalibre's finder |
+| [0017](0017-changes-are-whole-or-not-at-all.md) | A change to the project is whole, or it does not happen; pooled items are separated |
+| [0018](0018-an-ableton-device-that-runs-the-engine-on-middaw-s-lua.md) | An Ableton device that runs the engine on Middaw's Lua |
+| [0019](0019-in-live-too-a-change-is-whole.md) | In Live too, a change is whole, and This Clip replaces only what was taken |

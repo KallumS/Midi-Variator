@@ -1,6 +1,6 @@
-# 0016. An Ableton device that runs the engine on Middaw's Lua
+# 0018. An Ableton device that runs the engine on Middaw's Lua
 
-Taken 2026-11-10. Stands.
+Taken 2026-11-10. Stands. It was 0016 on the `ableton` branch until 31 December 2026, when `main`, which had its own 0016, was merged in.
 
 ## Context
 

@@ -13,6 +13,15 @@
      signature. A take can start part-way into its source (`offs`, in
      quarter notes), loop a source of `srcLen` quarter notes, be `pooled`
      with other items, or read a .mid `file` from disk.
+
+     Pooling is as REAPER 7.86 was seen to do it (probed 2026-12-30): EVERY
+     MIDI item has a POOLEDEVTS id in its chunk; items with the same id share
+     their events, and only while two or more do does the chunk say
+     "<SOURCE MIDIPOOL". Setting a chunk with a new id makes an item
+     independent; setting the old chunk back pools it again.
+
+     `P.fail[name] = { at = n, how = "refuse" or "raise" }` makes a function
+     fail from its n-th call (once, with `once`).
 ]]
 
 local P = {
@@ -20,7 +29,7 @@ local P = {
   tempo = 120, num = 4, den = 4,
   cursor = 0, playing = false, playPos = 0,
   undoDepth = 0, undoNames = {}, refreshDepth = 0,
-  ext = {}, calls = {},
+  ext = {}, calls = {}, fail = {}, guids = 0,
 }
 
 local PPQ = 960
@@ -38,6 +47,22 @@ function P.track(name, opts)
   return t
 end
 
+local function newGuid()
+  P.guids = P.guids + 1
+  return ("{%08X-MOCK}"):format(P.guids)
+end
+
+-- The other live items whose MIDI has this pool id.
+local function sharers(id, except)
+  local out = {}
+  for _, t in ipairs(P.tracks) do
+    for _, it in ipairs(t.items) do
+      if it ~= except and it.pool == id then out[#out + 1] = it end
+    end
+  end
+  return out
+end
+
 -- An item of notes given in quarter notes from its own start (from the
 -- source's start when `opts.offs` is set).
 function P.item(track, posQN, lenQN, notes, name, opts)
@@ -45,9 +70,9 @@ function P.item(track, posQN, lenQN, notes, name, opts)
   local take = { kind = "take", midi = true, notes = {}, ccs = {}, name = name or "", sorted = true,
                  offs = opts.offs or 0, srcLen = opts.srcLen or (opts.offs or 0) + lenQN, alive = true }
   local item = { kind = "item", track = track, pos = posQN / qnPerSec(), len = lenQN / qnPerSec(),
-                 take = take, ext = {}, loop = opts.loop and 1 or 0, color = opts.color or 0, vol = 1,
+                 take = take, ext = {}, loop = opts.loop == false and 0 or 1, color = opts.color or 0, vol = 1,
                  mute = opts.mute and 1 or 0,
-                 pooled = opts.pooled, file = opts.file, alive = true }
+                 pool = opts.pooled and "{6A7B-POOL}" or newGuid(), file = opts.file, alive = true }
   take.item = item
   for _, n in ipairs(notes or {}) do
     take.notes[#take.notes + 1] = {
@@ -59,6 +84,8 @@ function P.item(track, posQN, lenQN, notes, name, opts)
     take.ccs[#take.ccs + 1] = { ppq = c.at * PPQ, chanmsg = c.chanmsg or 0xB0, chan = c.chan or 0,
                                 m2 = c.m2, m3 = c.m3, muted = false }
   end
+  local twin = sharers(item.pool)[1]
+  if twin then take.notes, take.ccs = twin.take.notes, twin.take.ccs end   -- the same MIDI, not a copy
   track.items[#track.items + 1] = item
   return item
 end
@@ -79,18 +106,51 @@ local function itemParm(item, parm, value)
   return item[field]
 end
 
--- What GetItemStateChunk would show of the parts the scripts look at.
+local function copyList(list)
+  local out = {}
+  for i, e in ipairs(list) do
+    out[i] = {}
+    for k, v in pairs(e) do out[i][k] = v end
+  end
+  return out
+end
+
+-- What GetItemStateChunk shows of the parts the scripts look at. The rest
+-- of the item's state is kept aside under a number the chunk carries.
+local states = {}
 local function chunkOf(item)
-  local lines = { "<ITEM", "POSITION " .. item.pos, "<SOURCE " .. (item.pooled and "MIDIPOOL" or "MIDI") }
+  local ext = {}
+  for k, v in pairs(item.ext) do ext[k] = v end
+  states[#states + 1] = { pos = item.pos, len = item.len, loop = item.loop, color = item.color, vol = item.vol,
+                          mute = item.mute, file = item.file, ext = ext, name = item.take.name, fx = item.take.fx,
+                          offs = item.take.offs, srcLen = item.take.srcLen,
+                          notes = copyList(item.take.notes), ccs = copyList(item.take.ccs) }
+  local pooled = #sharers(item.pool, item) > 0
+  local lines = { "<ITEM", "POSITION " .. item.pos, "STATE " .. #states, "<SOURCE " .. (pooled and "MIDIPOOL" or "MIDI") }
   if item.file then
     lines[#lines + 1] = 'FILE "' .. item.file .. '"'
   else
     lines[#lines + 1] = "HASDATA 1 960 QN"
-    if item.pooled then lines[#lines + 1] = "POOLEDEVTS {6A7B-POOL}" end
+    lines[#lines + 1] = "POOLEDEVTS " .. item.pool
   end
   lines[#lines + 1] = ">"
   lines[#lines + 1] = ">"
   return table.concat(lines, "\n")
+end
+
+local function setChunk(item, chunk)
+  local state = states[tonumber(chunk:match("\nSTATE (%d+)") or 0)]
+  if not state then return false end
+  for _, k in ipairs({ "pos", "len", "loop", "color", "vol", "mute", "file" }) do item[k] = state[k] end
+  item.ext = {}
+  for k, v in pairs(state.ext) do item.ext[k] = v end
+  local take = item.take
+  take.name, take.fx, take.offs, take.srcLen = state.name, state.fx, state.offs, state.srcLen
+  take.notes, take.ccs = copyList(state.notes), copyList(state.ccs)
+  item.pool = chunk:match("POOLEDEVTS (%S+)") or item.pool
+  -- Items with this id share these events from now on.
+  for _, twin in ipairs(sharers(item.pool, item)) do twin.take.notes, twin.take.ccs = take.notes, take.ccs end
+  return true
 end
 
 local api = {
@@ -132,6 +192,20 @@ local api = {
   end,
   -- boolean retval, string str = GetItemStateChunk(MediaItem item, string str, boolean isundo)
   GetItemStateChunk = function(item, str, isundo) return true, chunkOf(item) end,
+  -- boolean SetItemStateChunk(MediaItem item, string str, boolean isundo)
+  SetItemStateChunk = function(item, str, isundo) return setChunk(item, str) end,
+  -- string gGUID = genGuid(string gGUID)
+  genGuid = function(_) return newGuid() end,
+  -- number GetMediaItemTakeInfo_Value(take, parmname); D_STARTOFFS is in seconds
+  GetMediaItemTakeInfo_Value = function(take, parm)
+    if parm ~= "D_STARTOFFS" then error("mock has no take parm " .. parm) end
+    return take.offs / qnPerSec()
+  end,
+  SetMediaItemTakeInfo_Value = function(take, parm, value)
+    if parm ~= "D_STARTOFFS" then error("mock has no take parm " .. parm) end
+    take.offs = value * qnPerSec()
+    return true
+  end,
   GetMediaItemTake_Source = function(take) return { kind = "source", take = take } end,
   -- number retval, boolean lengthIsQN = GetMediaSourceLength(PCM_source source)
   GetMediaSourceLength = function(src) return src.take.srcLen, true end,
@@ -156,7 +230,7 @@ local api = {
     local take = { kind = "take", midi = true, notes = {}, ccs = {}, name = "", sorted = true,
                    offs = 0, srcLen = (t1 - t0) * qnPerSec(), alive = true }
     local item = { kind = "item", track = track, pos = t0, len = t1 - t0, take = take, ext = {},
-                   loop = 1, color = 0, vol = 1, mute = 0, alive = true }   -- REAPER loops new MIDI items
+                   loop = 1, color = 0, vol = 1, mute = 0, pool = newGuid(), alive = true }   -- REAPER loops new MIDI items
     take.item = item
     track.items[#track.items + 1] = item
     return item
@@ -342,12 +416,27 @@ local function refuseDead(name, f)
   end
 end
 
+-- A function made to fail, by raising or by REAPER's own "no".
+local function failing(name, f)
+  return function(...)
+    local plan = P.fail[name]
+    if plan then
+      plan.count = (plan.count or 0) + 1
+      if plan.count == plan.at or (plan.count > plan.at and not plan.once) then
+        if plan.how == "raise" then error("REAPER raised in " .. name, 2) end
+        return false
+      end
+    end
+    return f(...)
+  end
+end
+
 function P.install()
   reaper = setmetatable({}, {
     __index = function(_, k)
       local f = api[k]
       if f == nil then error("the script called reaper." .. tostring(k) .. ", which the mock does not have") end
-      if type(f) == "function" then return refuseDead(k, f) end
+      if type(f) == "function" then return refuseDead(k, failing(k, f)) end
       return f
     end,
     __newindex = function(_, k, v) api[k] = v end,
@@ -359,7 +448,7 @@ function P.reset()
   P.tracks, P.selected = {}, {}
   P.tempo, P.num, P.den = 120, 4, 4
   P.undoDepth, P.undoNames, P.refreshDepth = 0, {}, 0
-  P.calls = {}
+  P.calls, P.fail = {}, {}
   P.cursor, P.playing, P.playPos = 0, false, 0
 end
 
