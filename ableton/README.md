@@ -27,7 +27,7 @@ the add-on): the device runs on Max 9's JavaScript engine (`[v8ui]`).
 | The list | Variations of the clip, each made from the original, with what changed and how much it keeps. Click one to hear it on the track's instrument. |
 | **New Ideas** | Asks again, with a new number. |
 | **Play** | Plays the chosen result again, or stops it. |
-| **Insert** | Puts the chosen result where the button beside it says: **New Clip** (the first free slot on this track, from the selected scene down), **Arrangement** (at the insert marker; Live 12.2 or later) or **This Clip** (in place of the notes of the clip open in Detail View). A result with several parts puts the first on this track and each of the others on a new MIDI track beside it, named for the part. One undo step. |
+| **Insert** | Puts the chosen result where the button beside it says: **New Clip** (the first free slot on this track, from the selected scene down), **Arrangement** (at the insert marker; Live 12.2 or later) or **This Clip** (in the clip open in Detail View). If you took selected notes from that clip, only those are replaced, where they were; otherwise the notes in its loop are. Muted notes and notes outside the loop stay. A result with several parts puts the first on this track and each of the others on a new MIDI track beside it, named for the part. One undo step. If Live refuses any part of it, all of it is taken back and the status line says so. |
 
 The settings and the key are saved with the Live set.
 
@@ -46,7 +46,7 @@ The settings and the key are saved with the Live set.
 | **Variation** | One of eight variations; each click of **Transform** brings a new eight, because Live hands the tool a new seed each time. |
 | The rest | The engine's settings, as on the device, six to a page: click the right of a line for the next value, the left for the one before, or drag up and down. **‹** and **›** turn the page. A change writes again at once while Live's **Auto** is on; otherwise click **Transform** again. |
 
-The selected notes (or the notes in the time selection) are replaced by the variation.
+The selected notes (or the notes in the time selection) are replaced by the variation. Muted notes stay as they are.
 
 `python3 ableton/kit/build.py ableton/tool/tool.json` builds it from the same engine, adapter and kit as the device (`ableton/kit/miditool.js`), and `node --test ableton/tests/test_tool.js` runs it on a pretend Max: the file is a MIDI Tool of its kind, wired from `live.miditool.in` to `live.miditool.out`; what it writes stays inside the time selection; the same apply gives the same notes; a changed setting asks Live to apply again; the settings are kept with the set. `node ableton/tool/window.js` redraws its picture.
 

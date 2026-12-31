@@ -14,7 +14,7 @@ Suggester does.
 | | |
 | --- | --- |
 | `reascripts/Midi Variator.lua` | The window and the wiring. ReaImGui lives only here. |
-| `reascripts/mv_theory.lua` | Keys, key finding and **ScaleView Pro's chord reader**: the whole of Midi Suggester's `ms_theory.lua` at `6ed412b`, **copied unchanged**. |
+| `reascripts/mv_theory.lua` | Keys, key finding and **ScaleView Pro's chord reader**: the whole of Midi Suggester's `ms_theory.lua` at `eff34ba`, **copied unchanged**. |
 | `reascripts/mv_vary.lua` | The engine: reading the original, the moves, feel, keeping the original inside an item. |
 | `reascripts/mv_place.lua` | Everything that touches REAPER. |
 | `tools/demo.lua` | What the engine does to the test tunes, printed. |
@@ -94,7 +94,7 @@ Every musical judgement is a named constant at the top of the file.
 Midi Suggester's `detectKey` only breaks ties (D minor's notes fit F major's
 set and C major's). `an.pcs` adds every pitch class the original plays.
 Melody steps use `pcs`; chord colours use `scale`. The piano fixture (A
-minor ending on E major) is why: `detectKey` calls it E minor, whose F# is
+minor ending on E major) is why: `detectKey` called it E minor, whose F# is
 nowhere in it. **Do not "fix" this by retuning `mv_theory`** - it is a copy.
 
 ### Picking a scale, pivoting, own notes ([0006](docs/decisions/0006-pick-a-scale-and-pivot.md))
@@ -168,6 +168,11 @@ bass or top note doubled, in no key and seven keys), byte-identical. Every
 variation of every fixture at four amounts and 40 seeds - 2,240 - comes out
 note for note as before; the words change in 7, all in `walking`, where Bar 3
 "Cmaj7 became `Gadd11/C`" now reads "Cmaj7 became `Cmaj7sus2`".
+
+**29 December 2026: ScaleView Pro's 0015.** A draw nothing else settles goes to
+the first root counting up from the key's own, not from C, so a chord reads the
+same way in every key. Diffed against Pro 1.4.0 over 53,484 voicings in seven
+keys: no differences. No name moves in C major.
 
 **Re-copied 7 October 2026** for two changes made in Pro, and both change what
 the variator does, not only what it prints, because a quality change is
@@ -250,27 +255,33 @@ bass (`nearestPart`). `V.split` gives each item its notes back.
 - `tests/reaper_mock.lua` is written **from the documented signatures**,
   and raises on any function it does not have. Add a function to it from
   the docs when the scripts start using one. Like REAPER, it **refuses a
-  deleted item, take or track** in any call but `ValidatePtr2`. Tracks, FX
+  deleted item, take or track** in any call but `ValidatePtr2`. Its pooling is what
+  REAPER 7.86 was seen to do, and `P.fail` makes any function refuse or raise. Tracks, FX
   and the transport (1.3) came from Midi Suggester's mock.
 - **Never hold an item across a call that can replace it.** Varying in
-  place and putting back can delete items (pooled, file, looped); anything
+  place and putting back can delete items (file, looped); anything
   listed before must be listed again after. 1.1 held the selection across
   *Vary selected in place* and REAPER raised "MediaItem expected".
 - **Variations are new items** (`CreateNewMIDIItemInProj`), never copies of
   the original ([0002](docs/decisions/0002-variations-are-new-items.md)): a
   copy can share the original's MIDI (pooled, or a `.mid` on disk).
-- **In place** ([0005](docs/decisions/0005-rewrite-in-place-only-when-safe.md)):
-  an item is rewritten where it is only when `canRewrite` - not pooled
-  (`POOLEDEVTS` in its chunk), not a `.mid` file, not looping past its
-  source. Otherwise it is replaced by a new item in the same place. Muted
-  notes are never deleted.
+- **In place** ([0005](docs/decisions/0005-rewrite-in-place-only-when-safe.md),
+  [0017](docs/decisions/0017-changes-are-whole-or-not-at-all.md)):
+  `wayToChange` says *rewrite* (its own MIDI), *separate* (pooled: given a
+  pool of its own, then rewritten) or *replace* (a `.mid` file, or looping).
+  **`POOLEDEVTS` is in every MIDI item and means nothing**; shared is
+  `<SOURCE MIDIPOOL`. Only the notes the item plays are replaced; the stretch
+  and those notes, whole, are in `P_EXT:MidiVariatorFull` (take PPQ). Muted
+  notes and notes outside the edges are never deleted.
+- **Every change goes through `change`**: `must()` each write, put its
+  opposite on `undo` first. Never call `Undo_BeginBlock` anywhere else.
 - **Placement**: after the original on its own track, stepping by the
   original's length rounded up to whole bars, skipping any place already
   taken. Nothing is ever covered.
 - Reading unrolls a looped item and cuts notes to the item's edges; the
   CCs (pedal, bends) are copied into each variation.
-- Every write is one undo block; a refusal deletes what the batch made and
-  still closes its block.
+- Every write is one undo block; a refusal puts back everything the batch
+  did and still closes its block.
 - **Together**: `slotsTogether` places each item's i-th variation the same
   distance after it, where every track is free; `make` takes `job.at`.
   `varyGroupsInPlace` reads every item first, then rewrites each group;
@@ -375,14 +386,15 @@ load; the test loads nonsense to prove it.
 
 | | |
 | --- | --- |
-| 1.0 | First version. On `claude/dreamy-maxwell-9q4hfh`, in the index, **not yet merged** and **not yet run in REAPER** - the window has only been driven by the mocked ReaImGui. |
-| 1.1 | The Scale step: a root and scale picker (ScaleView's scales), the pivot, *Stay in the original's notes*, and the step limit. Same branch, same caveats. |
+| 1.0 | First version. Merged to `main`, in the index. First run in REAPER at 1.1.1. |
+| 1.1 | The Scale step: a root and scale picker (ScaleView's scales), the pivot, *Stay in the original's notes*, and the step limit. Merged to `main`. |
 | 1.1.1 | Fix: *Vary selected in place* on pooled, file or looped items raised "MediaItem expected". **Found by the user running it in REAPER** - the first real run; everything else "seems to be working well". |
 | 1.2 | Chord quality: chords changed to a neighbouring quality, read by ScaleView Pro's reader, in the scale unless allowed out. "Chords" split into *Chord voicing* and *Chord quality*. Not yet run in REAPER. |
-| 1.3 | Develop the motif near 100%; arpeggiated chords change quality; untick a change; forms (A A' A A''); vary a melody and its chords together; audition. On `claude/inspiring-hawking-mpmyqg`. **Not yet run in REAPER** - audition especially (muting, the transport, fixed lanes) has only met the mock. |
-| 1.3.1 | The window's words follow Apple's writing guidelines ([0014](docs/decisions/0014-window-text-follows-apples-writing-guidelines.md)): title-style buttons and switches, messages that say what to do, em dashes and curly quotes. On `claude/adoring-feynman-bihxp2`. |
-| 1.4 | The rest of Apple's HIG Foundations ([0015](docs/decisions/0015-apples-hig-foundations.md)): 7:1 text, Text Size up to 200%, 28-point controls, the keyboard alone, the chosen bar, the message at the top. On `ccr-f2d9adc9-lanc9o`, built on the 1.3.1 branch. **Not yet run in REAPER.** |
-| 1.5 | The final sweep of the Foundations: lighter menus, 3:1 edges on boxes and sliders, rows that wrap, a minimum size, Esc lets go first, asking before unticked changes are thrown away, bold headings, the item in the title, named arrows. On `ccr-f2d9adc9-lanc9o`. **Not yet run in REAPER.** |
+| 1.3 | Develop the motif near 100%; arpeggiated chords change quality; untick a change; forms (A A' A A''); vary a melody and its chords together; audition. Merged to `main`. **Not yet run in REAPER** - audition especially (muting, the transport, fixed lanes) has only met the mock. |
+| 1.3.1 | The window's words follow Apple's writing guidelines ([0014](docs/decisions/0014-window-text-follows-apples-writing-guidelines.md)): title-style buttons and switches, messages that say what to do, em dashes and curly quotes. On `main`. |
+| 1.4 | The rest of Apple's HIG Foundations ([0015](docs/decisions/0015-apples-hig-foundations.md)): 7:1 text, Text Size up to 200%, 28-point controls, the keyboard alone, the chosen bar, the message at the top. On `main`. **Not yet run in REAPER.** |
+| 1.5 | The final sweep of the Foundations: lighter menus, 3:1 edges on boxes and sliders, rows that wrap, a minimum size, Esc lets go first, asking before unticked changes are thrown away, bold headings, the item in the title, named arrows. On `main`, in the index. **Not yet run in REAPER.** |
+| 1.7 | Safe in place ([0017](docs/decisions/0017-changes-are-whole-or-not-at-all.md)): the seven faults of the December review. In the index. `mv_place` was run in real REAPER 7.86 (trimmed, pooled, looped, a refusal, tempo changes, audition, undo); the window has only met the mock. |
 
 **Known limits, all deliberate for now:**
 
@@ -446,6 +458,7 @@ became a test (see the session log of 2026-10-07).
 - **Picture**: `node ableton/window.js` redraws `ableton/window.png` (variations of a two-bar tune), the picture in both READMEs, from the device's own drawing code on that pretend Max; it needs Playwright's Chromium. Redraw it after any change to what the device shows, and look at it.
 - **The kit is shared.** `ableton/kit/` is the same in all eighteen family repositories with a device: change it in one, copy it to all, rebuild and test each. `ableton/kit/runtime/` is Middaw's `runtime/`, copied unchanged - fix Middaw, then copy. `ableton/kit/VENDORED.md` has the commits.
 - **Not yet opened in Live.** Everything is tested against stand-ins for Max and the Live Object Model; say so rather than claim it works in Live.
+- **Changes to the set are whole or not at all** (0019): make things inside `whole()` in `kit/live.js`, check each one (Live refuses silently) and register how to take it back. `kit/test/safe_suite.js` holds it.
 - **The engine runs unchanged** on Middaw's Lua, spoken to through Noterator's adapter in `ableton/adapters/` (a copy: a change goes to Noterator first). A change to the engine reaches the device at the next build, and the device's tests run it.
 - `ableton/kit/generator.js` is the window, shared by the six generator devices (Starting Blocks, its notation fork, Good Idea, Midi Variator, Midi Suggester, Midi Catalogue). `device.json` sets what differs: which settings show, keyless, notation, a part per track.
 - **The colours are Live's**: `ableton/kit/palette.js`, after Ableton Live 8's default theme (Starting Blocks' experiment of 18 September 2026, commit 2765b0a3): neutral greys, an amber accent, every word 7:1, ink on every button. Draw through `UI.C`, which is the palette; a colour of its own in the device breaks the match with Live. `kit/test/palette_suite.js` (run by `tests/test_device.js`) holds the contrast. The REAPER version keeps the house scheme.

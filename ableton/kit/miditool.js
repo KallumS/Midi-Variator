@@ -177,7 +177,8 @@ function compute(d) {
   var out = [];
   if (TRANSFORM) {
     // A variation replaces what it was given; a suggestion goes with it.
-    if (DEVICE.beside) given.forEach(function (n) { out.push(n); });
+    // Muted notes were not varied, so they stay either way.
+    given.forEach(function (n) { if (DEVICE.beside || +n.mute) out.push(n); });
     c.notes.forEach(function (n) {
       if (n.start < at.beats) out.push(toLive({ start: n.start, len: Math.min(n.len, at.beats - n.start), pitch: n.pitch, vel: n.vel }, at.base));
     });
@@ -191,7 +192,7 @@ function compute(d) {
       });
     }
   }
-  T.wrote = out.length - (DEVICE.beside ? given.length : 0);
+  T.wrote = out.length - (TRANSFORM ? given.filter(function (n) { return DEVICE.beside || +n.mute; }).length : 0);
   say(c.title);
   return out;
 }

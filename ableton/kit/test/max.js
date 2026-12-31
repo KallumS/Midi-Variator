@@ -11,7 +11,14 @@ const fs = require('node:fs');
 
 function liveSet(opts) {
   opts = opts || {};
-  let nextId = 1;
+  let nextId = 1, nextNote = 1000;
+  // set.fail = { name: n }: the n-th call of that function from now is refused,
+  // silently as Live's are, or with an error when set.throws is true.
+  function refused(name) {
+    if (!set.fail[name] || --set.fail[name] > 0) return false;
+    if (set.throws) throw new Error(name + ' was refused');
+    return true;
+  }
   const byId = {};
   function obj(props, fns, kids) {
     const o = { id: nextId++, props: props || {}, fns: fns || {}, kids: kids || {} };
@@ -25,7 +32,16 @@ function liveSet(opts) {
     c.fns.get_notes_extended = (lo, n, from, span) => JSON.stringify({ notes: c.notes.filter((x) =>
       x.pitch >= lo && x.pitch < lo + n && x.start_time >= from && x.start_time < from + span) });
     c.fns.get_selected_notes_extended = () => JSON.stringify({ notes: c.notes.filter((x) => c.selected.includes(x.note_id)) });
-    c.fns.add_new_notes = (d) => { d.notes.forEach((n) => c.notes.push(Object.assign({ note_id: c.notes.length + 100 }, n))); };
+    // As Live: every added note gets an id of its own, whatever id it came with.
+    c.fns.add_new_notes = (d) => {
+      if (refused('add_new_notes')) return;
+      d.notes.forEach((n) => c.notes.push(Object.assign({}, n, { note_id: nextNote++ })));
+    };
+    c.fns.remove_notes_by_id = (...ids) => {
+      if (refused('remove_notes_by_id')) return;
+      ids = [].concat(...ids);
+      c.notes = c.notes.filter((x) => !ids.includes(x.note_id));
+    };
     c.fns.remove_notes_extended = (lo, n, from, span) => {
       c.notes = c.notes.filter((x) => !(x.pitch >= lo && x.pitch < lo + n && x.start_time >= from && x.start_time < from + span));
     };
@@ -37,12 +53,14 @@ function liveSet(opts) {
     const slots = [];
     for (let i = 0; i < nScenes; i++) {
       const s = obj({ has_clip: 0 }, {}, {});
-      s.fns.create_clip = (len) => { s.kids.clip = clip(len); s.props.has_clip = 1; };
+      s.fns.delete_clip = () => { delete s.kids.clip; s.props.has_clip = 0; };
+      s.fns.create_clip = (len) => { if (refused('create_clip')) return; s.kids.clip = clip(len); s.props.has_clip = 1; };
       slots.push(s);
     }
     const arrangement = [];
     const t = obj({ has_midi_input: audio ? 0 : 1, name: name }, {}, { clip_slots: slots, arrangement_clips: arrangement });
-    if (opts.arrangement !== false) t.fns.create_midi_clip = (at, len) => { arrangement.push(clip(len, [], { start_time: at })); };
+    if (opts.arrangement !== false) t.fns.create_midi_clip = (at, len) => { if (refused('create_midi_clip')) return; arrangement.push(clip(len, [], { start_time: at })); };
+    t.fns.delete_clip = (...a) => { const i = arrangement.findIndex((c) => c.id === +a[a.length - 1]); if (i >= 0) arrangement.splice(i, 1); };
     return t;
   }
   const track = makeTrack('1-MIDI', opts.audioTrack);
@@ -54,12 +72,13 @@ function liveSet(opts) {
   const view = obj({}, {}, {});
   const song = obj(Object.assign({ tempo: 120, signature_numerator: 4, signature_denominator: 4, is_playing: 0,
     current_song_time: 0, scale_mode: 1, scale_name: 'Major', root_note: 0 }, opts.song || {}),
-    { begin_undo_step: () => { set.undo++; }, end_undo_step: () => {},
-      create_midi_track: (i) => { tracks.splice(i < 0 ? tracks.length : i, 0, makeTrack('MIDI')); } },
+    { begin_undo_step: () => { set.undo++; }, end_undo_step: () => { set.undoEnds++; },
+      delete_track: (i) => { tracks.splice(i, 1); },
+      create_midi_track: (i) => { if (refused('create_midi_track')) return; tracks.splice(i < 0 ? tracks.length : i, 0, makeTrack('MIDI')); } },
     { scenes: scenes, tracks: tracks, view: view });
   view.kids.selected_scene = scenes[0];
   view.kids.detail_clip = null;
-  const set = { song, track, tracks, slots, scenes, view, arrangement, byId, clip, undo: 0,
+  const set = { song, track, tracks, slots, scenes, view, arrangement, byId, clip, undo: 0, undoEnds: 0, fail: {}, throws: false,
     open(c) { view.kids.detail_clip = c; } };
   view.fns = {};
   const origSet = (o, prop, args) => {

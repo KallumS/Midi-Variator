@@ -851,10 +851,10 @@ do
 end
 
 ------------------------------------------------------------------------------
--- Varying in place items that have to be replaced
+-- Varying in place items that share their MIDI, or have to be replaced
 --
--- Pasted copies are often pooled, and an imported .mid can be played from
--- disk: those are replaced by new items, not rewritten (decision 0005).
+-- Pasted copies are often pooled: each is given MIDI of its own. An item
+-- playing a .mid from disk is replaced by a new one (decision 0017).
 -- The window once kept its list of selected items from before the click
 -- and asked REAPER about the deleted ones - "bad argument #1 to
 -- 'GetSetMediaItemInfo_String' (MediaItem expected)" in REAPER itself.
@@ -874,13 +874,40 @@ do
   frame()
   click("Vary Selected in Place")
   ok(has(g.texts, "Varied 3 items in place"), "pooled and file items are varied in place")
-  for i, it in ipairs(copies) do ok(not it.alive, ("copy %d was replaced"):format(i)) end
-  eq(#P.selected, 3, "by three new items, selected")
+  ok(copies[1].alive and copies[2].alive, "the pooled copies are the same items")
+  ok(copies[1].pool ~= copies[2].pool, "each now with MIDI of its own")
+  ok(not copies[3].alive, "the one playing a file was replaced")
+  eq(#P.selected, 3, "all three selected")
   ok(has(g.buttons, "Put Back the Original"), "which can be put back")
   click("Vary Selected in Place")
   ok(has(g.texts, "Varied 3 items in place"), "and varied again")
   click("Put Back the Original")
   ok(has(g.texts, "Put the original back in 3 items."), "and put back")
+end
+
+-- REAPER refusing part-way: the window says nothing was changed, and why.
+for _, case in ipairs({
+  { "Vary Selected in Place", "REAPER couldn’t vary the items. Nothing was changed." },
+  { "Put Back the Original", "REAPER couldn’t put the original back. Nothing was changed." },
+  { "Make 4 Variations", "REAPER couldn’t make the items. Nothing was changed." },
+  { "Audition", "REAPER couldn’t play the variation. Nothing was changed." },
+}) do
+  P.reset()
+  P.ext = {}
+  local tr = P.track("Piano")
+  P.selected = { P.item(tr, 0, 16, F.twinkle, "Twinkle") }
+  start()
+  frame()
+  if case[1] == "Put Back the Original" then click("Vary Selected in Place") end
+  P.fail.MIDI_InsertNote = { at = 2, how = "refuse" }
+  click(case[1])
+  P.fail = {}
+  ok(has(g.texts, case[2]), case[1] .. ": a refusal is said")
+  ok(has(g.texts, "(REAPER refused a note)"), case[1] .. ": with the reason")
+  eq(#tr.items, 1, case[1] .. ": and nothing is left behind")
+  eq(P.undoDepth, 0, case[1] .. ": the undo step closed")
+  eq(P.refreshDepth, 0, case[1] .. ": the screen refresh put back")
+  frame()
 end
 
 ------------------------------------------------------------------------------

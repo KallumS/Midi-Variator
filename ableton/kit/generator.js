@@ -32,7 +32,7 @@ var S = {
   key: { root: 1, scale: 1 }, follow: true, seed: 1, target: 0,
   song: { tempo: 120, num: 4, den: 4 },
   settings: [], results: [], chosen: 0, part: 0, inst: 'pno', page: 0, scroll: 0,
-  selection: null, status: '', warn: false, ready: false, pending: null
+  selection: null, taken: null, status: '', warn: false, ready: false, pending: null
 };
 // Where Insert puts a result. A suggestion (DEVICE.beside) goes with the
 // music it was made for, so its first choice is a track of its own.
@@ -217,7 +217,7 @@ function insert() {
       : where === 'New Clip' ? Live.newClip(c.notes, beats, c.title, c.more)
       : where === 'Arrangement' ? Live.arrangementClip(c.notes, beats, c.title, c.more)
       : c.more.length ? { ok: false, message: 'This Clip takes one part. Choose a part, then try again.' }
-      : Live.replaceInClip(c.notes, beats);
+      : Live.replaceInClip(c.notes, c.beats, S.taken);
   } catch (e) { r = { ok: false, message: String(e.message || e) }; }
   say(r.message, !r.ok);
   mgraphics.redraw();
@@ -227,6 +227,7 @@ function useClip() {
   try { c = Live.clipNotes(); } catch (e) { c = null; }
   if (!c) { say('No MIDI clip is open. Open one in Detail View, then try again.', true); mgraphics.redraw(); return; }
   if (!c.notes.length) { say('That clip has no notes. Choose a clip with notes, then try again.', true); mgraphics.redraw(); return; }
+  S.taken = c;
   S.selection = { notes: c.notes, beats: Math.max(1, c.beats), name: c.name, drums: c.drums };
   say('Using ' + c.notes.length + (c.selected ? ' selected' : '') + ' notes from “' + (c.name || 'the clip') + '”.');
   readSong();
